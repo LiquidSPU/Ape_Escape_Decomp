@@ -15,7 +15,7 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-EXE="build/SCES_015.64"
+EXE="${APE_BUILD:-build}/SCES_015.64"
 RECOMP="build/Recomp Ape Escape (Europe)/Recomp Ape Escape (Europe).cue"
 DISC="${1:-}"
 
@@ -33,7 +33,8 @@ fi
 # -no-trace: Redux persists its instruction tracer in its config, and with it on
 # the game does not advance (tools/debug.sh). -exec: nothing else on Redux's
 # command line starts the CPU after -loadiso.
-ARGS=(-no-trace -loadiso "$PWD/$DISC" -exec "PCSX.resumeEmulator()")
+ARGS=(-no-trace -no-gdb -no-webserver \
+    -loadiso "$PWD/$DISC" -exec "PCSX.resumeEmulator()")
 echo "== starting PCSX-Redux on $DISC =="
 case "$(uname -s)" in
     Darwin)
@@ -44,7 +45,19 @@ case "$(uname -s)" in
         open -a "$REDUX" --args "${ARGS[@]}" ;;
     *)
         REDUX="${REDUX:-$(command -v pcsx-redux || true)}"
+        if [ -z "$REDUX" ]; then
+            for candidate in "$HOME/Applications"/*.AppImage "$HOME/.local/bin"/*.AppImage; do
+                [ -x "$candidate" ] || continue
+                case "$(basename "$candidate")" in
+                    PCSX*Redux*.AppImage) REDUX="$candidate"; break ;;
+                esac
+            done
+        fi
         [ -n "$REDUX" ] && [ -x "$REDUX" ] || { echo "error: PCSX-Redux not found (set REDUX)" >&2; exit 1; }
-        nohup "$REDUX" "${ARGS[@]}" >/dev/null 2>&1 &
+        if [[ "$REDUX" == *.AppImage ]]; then
+            exec env APPIMAGE_EXTRACT_AND_RUN=1 "$REDUX" "${ARGS[@]}"
+        else
+            exec "$REDUX" "${ARGS[@]}"
+        fi
         ;;
 esac

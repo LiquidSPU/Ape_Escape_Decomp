@@ -93,7 +93,7 @@ APE="python3 tools/ape.py"
 APE_DEBUG="${APE_DEBUG:-0}"
 if [ "$APE_DEBUG" = "1" ]; then
     export APE_BUILD="build/debug"
-    CPPFLAGS=()            # keep '# line' markers
+    CPPFLAGS=(-DAPE_DEBUG=1)            # keep '# line' markers
     CC1_DEBUG=(-gstabs+)
     echo "== debug build: full stabs symbols -> build/debug/ape-debug.elf =="
 else
@@ -272,15 +272,43 @@ for base in ${KEYS[@]+"${KEYS[@]}"}; do
     if [ "$APE_DEBUG" = "1" ]; then
         $APE stabs-fixup --show < "$unit" > "$OUT/gen/${base}_split.dbg.s"
         unit="$OUT/gen/${base}_split.dbg.s"
+        if [ "$base" = "ingame" ]; then
+            sed 's/jal[[:space:]]*DebugMenu_Run_8007D590/jal 0x8005ECCC/g' \
+                "$unit" > "$unit.patched"
+            mv "$unit.patched" "$unit"
+        fi
     fi
     "$AS" -EL -march=r3000 "$asflags" -I include -o "$OUT/obj/$base.o" "$unit"
 done
 
+if [ "$APE_DEBUG" = "1" ]; then
+    "$AS" -EL -march=r3000 -G0 -I include -o "$OUT/obj/debug_menu_hook.o" tools/debug_menu_hook.s
+fi
+
 # 4. link + flatten to PS-EXE (out-of-image references are synthesized from
 # their address-encoding names: hardware regs, overlays, junk jal targets)
 "$NM" "$OUT"/obj/*.o | $APE gen-undefined > "$OUT/gen/undefined.ld"
+if [ "$APE_DEBUG" = "1" ]; then
+    python3 - <<'PY'
+from pathlib import Path
+link = Path("build/debug/gen/link.ld")
+text = link.read_text()
+needle = "{ build/debug/obj/hud.o(.text.Pad_DebugGraph_8005ECCC) }"
+replace = "{ build/debug/obj/debug_menu_hook.o(.t_8005ECCC) }"
+if needle not in text:
+    raise SystemExit("Pad_DebugGraph_8005ECCC linker section not found")
+text = text.replace(needle, replace, 1)
+text = text.replace("/DISCARD/ : { *(.text)", "/DISCARD/ : { *(.text) *(.text.Pad_DebugGraph_8005ECCC)", 1)
+link.write_text(text)
+PY
+fi
 "$LD" -EL -T "$OUT/gen/link.ld" --entry="$ENTRY" -o "$ELF"
 "$OBJCOPY" -O binary "$ELF" "$OUT/$ORIG_FILE"
 
 # 5. verify
-$APE report-diff "$OUT/$ORIG_FILE" "$ORIG" "$OUT/gen/map.json"
+if [ "$APE_DEBUG" = "1" ]; then
+    echo "DEBUG  $OUT/$ORIG_FILE linked with the in-game controller chord"
+    sha1sum "$OUT/$ORIG_FILE"
+else
+    $APE report-diff "$OUT/$ORIG_FILE" "$ORIG" "$OUT/gen/map.json"
+fi

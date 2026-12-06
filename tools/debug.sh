@@ -32,20 +32,60 @@ case "${1:-}" in
 esac
 
 APE_TOOLS="${APE_TOOLS:-$HOME/ape-tools}"
-GDB="${GDB:-$APE_TOOLS/gdb-mips/bin/mipsel-none-elf-gdb}"
+GDB="${GDB:-}"
+if [ -z "$GDB" ]; then
+    if [ -x "$APE_TOOLS/gdb-mips/bin/mipsel-none-elf-gdb" ]; then
+        GDB="$APE_TOOLS/gdb-mips/bin/mipsel-none-elf-gdb"
+    elif command -v gdb-multiarch >/dev/null 2>&1; then
+        GDB="$(command -v gdb-multiarch)"
+    elif command -v gdb >/dev/null 2>&1; then
+        GDB="$(command -v gdb)"
+    fi
+fi
 REDUX="${REDUX:-/Applications/PCSX-Redux.app}"
+if [ "$(uname -s)" != "Darwin" ] && [ "$REDUX" = "/Applications/PCSX-Redux.app" ]; then
+    REDUX="${PCSX_REDUX:-$(command -v pcsx-redux || true)}"
+    if [ -z "$REDUX" ]; then
+        for candidate in "$HOME/Applications"/*.AppImage "$HOME/.local/bin"/*.AppImage; do
+            [ -x "$candidate" ] || continue
+            case "$(basename "$candidate")" in
+                PCSX*Redux*.AppImage) REDUX="$candidate"; break ;;
+            esac
+        done
+    fi
+fi
 PORT="${PORT:-3333}"
 WEB_PORT="${WEB_PORT:-8080}"   # Redux web server, used only to resume after gdb
 ELF="build/debug/ape-debug.elf"
-DISC="${1:-Ape Escape (Europe)/Ape Escape (Europe).cue}"
+DEBUG_EXE="build/debug/SCES_015.64"
+RECOMP_DISC="build/Recomp Ape Escape (Europe)/Recomp Ape Escape (Europe).cue"
+DISC="${1:-}"
+if [ -z "$DISC" ]; then
+    if [ -f "$DEBUG_EXE" ] && { [ ! -f "$RECOMP_DISC" ] || [ "$DEBUG_EXE" -nt "$RECOMP_DISC" ]; }; then
+        echo "== injecting $DEBUG_EXE into a copy of the disc =="
+        APE_BUILD=build/debug python3 tools/ape.py build-disc
+    fi
+    DISC="$RECOMP_DISC"
+fi
 
 [ -f "$ELF" ] || { echo "error: $ELF missing -- run: APE_DEBUG=1 bash build.sh" >&2; exit 1; }
 [ -x "$GDB" ] || { echo "error: no MIPS gdb at $GDB" >&2
                    echo "run: bash tools/setup_toolchain.sh" >&2; exit 1; }
-[ -d "$REDUX" ] || { echo "error: PCSX-Redux not found at $REDUX" >&2; exit 1; }
+[ -e "$REDUX" ] || { echo "error: PCSX-Redux not found at $REDUX" >&2; exit 1; }
+[ -d "$REDUX" ] || [ -x "$REDUX" ] || { echo "error: PCSX-Redux is not executable: $REDUX" >&2; exit 1; }
 [ -f "$DISC" ] || { echo "error: no disc image at $DISC" >&2; exit 1; }
 
-if ! nc -z localhost "$PORT" 2>/dev/null; then
+port_open() {
+    python3 - "$PORT" <<'PY'
+import socket
+import sys
+s = socket.socket()
+s.settimeout(0.2)
+raise SystemExit(0 if s.connect_ex(("127.0.0.1", int(sys.argv[1]))) == 0 else 1)
+PY
+}
+
+if ! port_open; then
     # Four things here are not optional. `open -a` rather than running the
     # binary: launched straight from a shell with no window server the app dies
     # in ImGui's monitor-list assert. -interpreter: the dynarec does not serve
@@ -57,13 +97,25 @@ if ! nc -z localhost "$PORT" 2>/dev/null; then
     # measured, the game does not advance at all and burns a full core, against
     # full PAL speed at ~60% of one core with it off.
     echo "== starting PCSX-Redux on $DISC =="
-    open -a "$REDUX" --args -interpreter -no-trace -debugger -gdb-port "$PORT" \
-        -loadiso "$PWD/$DISC" -exec "PCSX.resumeEmulator()"
+    ARGS=(-interpreter -no-trace -debugger -gdb -gdb-port "$PORT" \
+        -webserver -webserver-port "$WEB_PORT" \
+        -loadiso "$PWD/$DISC" -exec "PCSX.resumeEmulator()")
+    case "$(uname -s)" in
+        Darwin)
+            open -a "$REDUX" --args "${ARGS[@]}" ;;
+        *)
+            if [[ "$REDUX" == *.AppImage ]]; then
+                nohup env APPIMAGE_EXTRACT_AND_RUN=1 "$REDUX" "${ARGS[@]}" >/dev/null 2>&1 &
+            else
+                nohup "$REDUX" "${ARGS[@]}" >/dev/null 2>&1 &
+            fi
+            ;;
+    esac
     for _ in $(seq 30); do
-        nc -z localhost "$PORT" 2>/dev/null && break
+        port_open && break
         sleep 1
     done
-    nc -z localhost "$PORT" 2>/dev/null || {
+    port_open || {
         echo "error: PCSX-Redux did not open GDB port $PORT" >&2
         exit 1
     }

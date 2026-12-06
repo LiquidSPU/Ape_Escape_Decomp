@@ -8,7 +8,7 @@
       "program": "${workspaceFolder}/build/debug/ape-debug.elf",
       "cwd": "${workspaceFolder}",
       "MIMode": "gdb",
-      "miDebuggerPath": "${env:HOME}/ape-tools/gdb-mips/bin/mipsel-none-elf-gdb",
+      "miDebuggerPath": "/usr/bin/gdb",
       "miDebuggerArgs": "-readnow",
       "miDebuggerServerAddress": "localhost:3333",
       "preLaunchTask": "PS1: Prepare source debugger",

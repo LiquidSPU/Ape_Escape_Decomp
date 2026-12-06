@@ -100,30 +100,83 @@ is still byte-identical. If you have the Psy-Q 4.5 SDK, put its `LIB` folder at 
 
 ## Play it
 
+For the normal, byte-identical main executable:
+
 ```sh
 bash tools/run.sh
 ```
 
 This copies your disc into `build/Recomp Ape Escape (Europe)/` with the rebuilt executable in place of the original,
-and boots it in [PCSX-Redux](https://github.com/grumpycoders/pcsx-redux) (on macOS, `/Applications/PCSX-Redux.app`;
-set `REDUX` if it lives elsewhere). `python3 tools/ape.py build-disc` makes the same disc copy without starting the
-emulator, for any emulator you like. The PAL disc is copy-protected (LibCrypt): for the copy to boot, keep your
-dump's `.sbi` file in the `Ape Escape (Europe)` folder, and it is copied along.
+and opens [PCSX-Redux](https://github.com/grumpycoders/pcsx-redux) with the rebuilt disc automatically loaded and
+running (on macOS, `/Applications/PCSX-Redux.app`; set `REDUX` if it lives elsewhere). On Linux, set `REDUX` to a
+PCSX-Redux executable or AppImage if it is not on `PATH`. Linux launches stay attached to the terminal task so Redux
+startup errors remain visible.
+
+To make the normal disc copy without starting the emulator:
+
+```sh
+python3 tools/ape.py build-disc
+```
+
+The PAL disc is copy-protected (LibCrypt): keep the dump's `.sbi` file in the `Ape Escape (Europe)` folder.
 
 ## VS Code and debugging
 
 Open the folder in VS Code with the C/C++ extension (`ms-vscode.cpptools`).
 
-- <kbd>Cmd/Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> runs **PS1: Build all images**.
-- The **PS1: Run in PCSX-Redux** task builds the main executable and boots it.
-- <kbd>F5</kbd> starts **PS1: Ape Escape source debugger**: it builds the debug symbols
-  (`APE_DEBUG=1 bash build.sh`, written to `build/debug/`), starts PCSX-Redux with its GDB server
-  (`bash tools/debug.sh --server`), and attaches gdb. Breakpoints set in `src/game/` (the main executable) stop in the
-  running game, and the debugger shows the source, locals and structs.
+- <kbd>Cmd/Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>: **PS1: Build all images**. Builds and verifies every image; no
+  emulator is started.
+- **PS1: Run in PCSX-Redux**: builds the normal executable, creates the normal disc copy, and starts PCSX-Redux.
+- **PS1: Run debug build with developer menu**: builds `build/debug/SCES_015.64`, creates a modified disc copy, and
+  starts PCSX-Redux. Hold L2 + R2 and press Select during gameplay to open the developer menu.
+- <kbd>F5</kbd>: **PS1: Ape Escape source debugger**. Builds debug symbols, creates the modified debug disc copy,
+  starts PCSX-Redux's GDB server, and attaches GDB.
 
-Source debugging needs macOS with PCSX-Redux in `/Applications`, and the toolchain in `~/ape-tools` (the launch
-configuration looks for gdb there). From a terminal, `bash tools/debug.sh` does the same and leaves you at a gdb
-prompt.
+The source debugger uses `build/debug/ape-debug.elf` and port `3333`. Set `REDUX` or `GDB` if those tools are not
+discoverable automatically. From a terminal:
+
+```sh
+APE_DEBUG=1 bash build.sh
+bash tools/debug.sh --server
+gdb -q -readnow build/debug/ape-debug.elf \
+  -ex 'set architecture mips:3000' \
+  -ex 'target remote localhost:3333'
+```
+
+If port `3333` is already in use, stop the existing Redux process before starting the source debugger again.
+
+### In-game developer menu
+
+The **PS1: Run debug build with developer menu** VS Code task builds `build/debug/SCES_015.64`, injects it into a
+playable disc copy, and starts PCSX-Redux. While gameplay is active, hold **L2 + R2** and press **Select** to open
+the developer menu. Use the D-pad to navigate, Left/Right to change values, R1 for larger steps, R2 to restore the
+selected value, and Circle/Square/Start to open submenus or activate actions.
+
+Menu entries are live-room/debug controls, not a universal cheats panel. Some values only become meaningful after a
+room, monkey, enemy, or gameplay mode has initialized them:
+
+- **MON PRM**'s `Param ID` targets a live radar-target/monkey slot; it may have no valid target in the hub or with no
+  monkeys nearby.
+- **ZAKO** controls also depend on the current room and active enemy spawns.
+- **MON xN** and **MON COL** depend on the room's initialized monkey and color state.
+- **KAKERU**, **SOUND**, and **COLTEST** expose movement, audio, and collision test variables and may produce
+  unintended movement or crashes if changed outside reasonable values.
+
+Change one value at a time, use R2 to restore it, and close the menu with Cross or Select before testing gameplay.
+Unexpected freezes or invalid selections are most likely state-dependent; reload the stage or restart the debug build
+before continuing.
+
+### Linux/AppImage configuration
+
+If PCSX-Redux is not on `PATH`, set it explicitly:
+
+```sh
+export REDUX=/absolute/path/to/PCSX-Redux-HEAD-x86_64.AppImage
+bash tools/run.sh
+```
+
+The launch scripts set `APPIMAGE_EXTRACT_AND_RUN=1` for AppImages automatically. On Linux, `tools/debug.sh` also
+prefers the pinned MIPS GDB, then `gdb-multiarch`, then the system `gdb`. Set `GDB` to override the chosen executable.
 
 ## Where things are
 
